@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<!-- Edit this file, then run build.py: it adds the drawings from src/sprites.h
+     and writes index.html, which is the page to host. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Our household</title>
+<style>
+:root{--bg:#fff3f5;--ink:#30202c;--soft:#7a5f6b;--line:#dcb9c3;--card:#fff;--red:#c9274a}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1420;--ink:#f8e9ee;--soft:#b99fab;--line:#4b3a48;--card:#281e2e;--red:#d93c5e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,sans-serif}
+main{max-width:25rem;margin:0 auto;padding:1.25rem 1rem 3rem}
+h1{font-size:1.35rem;margin:0}
+h2{font-size:1.1rem;margin:2rem 0 .5rem}
+#status{color:var(--soft);margin:.15rem 0 1rem;min-height:1.4em}
+canvas{display:block;width:100%;image-rendering:pixelated;border-radius:1.75rem;touch-action:manipulation;background:#7cc870}
+canvas.away{opacity:.5}
+.hint{color:var(--soft);font-size:.95rem;margin:.6rem 0}
+button,input,select{font:inherit;color:inherit;width:100%;padding:.75rem;border-radius:.7rem;border:1px solid var(--line);background:var(--card)}
+button{cursor:pointer;background:var(--red);border:0;color:#fff;font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+label{display:block;margin:.9rem 0 .3rem;font-weight:600}
+#save{margin-top:1.2rem}
+#saved,#sent{min-height:1.4em}
+textarea{font:inherit;color:inherit;width:100%;padding:.75rem;border-radius:.7rem;border:1px solid var(--line);background:var(--card);resize:vertical}
+fieldset{border:0;padding:0;margin:0}
+legend{font-weight:600;margin:.9rem 0 .4rem;padding:0}
+#kinds{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem}
+#kinds label{margin:0;position:relative;display:flex;flex-direction:column;align-items:center;gap:.35rem;padding:.7rem .3rem;border:1px solid var(--line);border-radius:.7rem;background:var(--card);font-weight:500;cursor:pointer}
+#kinds label:has(:checked){border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+#kinds label:has(:focus-visible){outline:3px solid var(--red);outline-offset:2px}
+#kinds input{position:absolute;opacity:0;width:1px;height:1px;padding:0}
+#kinds canvas{width:auto;height:2.6rem;border-radius:0;background:none;touch-action:auto}
+#send{margin-top:1rem}
+#history{list-style:none;margin:0;padding:0}
+#history li{padding:.6rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#history small{display:block;color:var(--soft)}
+#update{margin-top:2rem;padding:1rem;border:1px solid var(--line);border-radius:.7rem;background:var(--card)}
+#update p{margin:0 0 .7rem}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Our household</h1>
+<p id="status" role="status">Connecting...</p>
+<canvas id="scene" width="120" height="140" aria-label="The garden on the watch, with three cats, a little house and a mailbox"></canvas>
+<p class="hint" id="where">This is the garden on the watch right now.</p>
+
+<h2>Leave something</h2>
+<form id="leave">
+<fieldset><legend>What is it?</legend><div id="kinds"></div></fieldset>
+<label for="note" id="noteLabel">Your letter</label>
+<textarea id="note" rows="4" maxlength="120"></textarea>
+<button id="send">Put it in the mailbox</button>
+<p class="hint" id="sent" role="status"></p>
+</form>
+<h2 id="historyTitle" hidden>What you left</h2>
+<ul id="history"></ul>
+<h2>Countdown</h2>
+<form id="settings">
+<label for="date">Date and time, in the watch's time zone</label>
+<input id="date" type="datetime-local" required>
+<label for="title">Words under it</label>
+<input id="title" maxlength="18" placeholder="until we meet">
+<label for="zone">Time zone of the watch</label>
+<select id="zone"></select>
+<button id="save">Save to the watch</button>
+<p class="hint" id="saved" role="status"></p>
+</form>
+<div id="update" hidden><p id="updateText" role="status"></p><button id="updateGo">Update the watch</button></div>
+</main>
+<script>
+'use strict';
+const ART={"SIT":["..K........",".KOK.......",".KPOKKKKKKK",".KPOOOODOOD",".KOOOOODOOD","KOOOOOOOOOO","KOOOOOOOOOO","KOOOOOOOOOO","KDOOOOOOWWP","KOOOOOOWKWK","KDOOOOOWWKW",".KOOOOOOWWW","..KKOOOOOOO","...KKKKKKKK","...KOOOOWWW","..KOOOOWWWW","..KOOOOWWWW","..KDOOOWWWW","..KOOKOOWWW","..KOWWKOWWK","..KKKKKKKKK"],"TAIL_A":["....KK","...KDK","...KOK","..KOOK","KKOOK.","OOOK..","KKK..."],"TAIL_B":["..KK..",".KDOK.","..KOOK","..KOOK","KKOOK.","OOOK..","KKK..."],"PAW":[".KKK.","KWPWK","KWWWK","KOOOK",".KOOK"],"RUN_BODY":["...............K.....K..","..............KOK...KOK.",".KK...........KPOKKKOPK.","KDOK..........KOODODOOK.","KOOK..........KOOOOOOOOK",".KOK..KKKKKKKKOOOOOOOOOK",".KOOKKODOODOOKOOOOOOOOOK","..KOOOODOODOOKOOOOOOOWPK","...KKOOOOOOOOKDOOOOOWWWK","....KOOOOOOOOOKOOOOOWWK.","....KOOOOOOOOOOKKKKKKK..","....KOOOWWWWWWOOOK......","....KOOOKKKKKKOOOK......"],"LEGS_OUT":["...KOOK......KOOK.......","..KOOK........KOOK......","..KWK..........KWK......","...K............K......."],"LEGS_MID":["....KOOK.....KOOK.......","....KOK......KOK........","....KWK......KWK........","....KKK......KKK........"],"LEGS_IN":["....KOOK....KOOK........",".....KOOK..KOOK.........","......KWK..KWK..........",".......K....K..........."],"SLEEP":["..K.....K...............",".KOK...KOK..KKKKKKK.....",".KPOKKKOPKKKOODOODOKK...",".KOODODOOKOOOODOODOOOK..","KOOOOOOOOOKOOODOODOOOOK.","KOOOOOOOOOKOOOOOOOOOOOK.","KOKKOOOKKOKOOOOOOOOOOODK","KOOOWPWOOOKOOOOOOOOOOOOK",".KOOWWWOOKOOOKKKKKKKOODK","..KKKKKKKWWWKOODOODOOOK.","....KWWKKKKKKKKKKKKKKK.."],"HEART":[".RR.RR.","RHRRRRR","RRRRRRR",".RRRRR.","..RRR..","...R..."],"HEART_WHITE":[".HH.HH.","HHHHHHH","HHHHHHH",".HHHHH.","..HHH..","...H..."],"HEART_S":["RR.RR","RRRRR",".RRR.","..R.."],"ZED":["HHHH","..H.",".H..","HHHH"],"BELLY":["..K........",".KOK.......",".KPOKKKKKKK",".KPOOOODOOD",".KOOOOODOOD","KOOOOOOOOOO","KOOOOOOOOOO","KOOOOOOOOOO","KDOOOOOOWWP","KOOOOOOWKWK","KDOOOOOWWKW",".KOOOOOOWWW","..KKOOOOOOO","...KKKKKKKK",".KKKOOOWWWW","KWWOOOWWWWW","KWWOOWWWWWW",".KKKOWWWWWW",".KKOOOWWWWW","KWPWOOOWWWW",".KKKKKKKKKK"],"YARN":["..KKK..",".KRPRK.","KRPRRPK","KPRRPRK","KRRPRRK",".KPRRK.","..KKK.."],"BOWL":["............","KKKKKKKKKKKK","KBBHHBBHHBBK",".KBBBBBBBBK.","..KKKKKKKK.."],"BOWL_FULL":["..TTTTTTTT..","KKKKKKKKKKKK","KBBHHBBHHBBK",".KBBBBBBBBK.","..KKKKKKKK.."],"MAILBOX":["..........","....KKKKK.","...KBBBBBK","..KBBBBBBK","..KBBBHHBK","..KBBBBBBK","..KKKKKKKK",".....TT...",".....TT...",".....TT...",".....TT...",".....TT..."],"MAILBOX_FULL":["RRR.......","RRR.KKKKK.","K..KBBBBBK","K.KBBBBBBK","K.KBBBHHBK","KKKBBBBBBK","..KKKKKKKK",".....TT...",".....TT...",".....TT...",".....TT...",".....TT..."],"PRESENT":["..RR..RR..","..R.RR.R..","KKKKRRKKKK","KYYYRRYYYK","KYYYRRYYYK","KRRRRRRRRK","KYYYRRYYYK","KYYYRRYYYK","KYYYRRYYYK","KKKKKKKKKK"],"BOUQUET":["..PPP....","..PYP.RR.","..PPPRYYR","...G..RR.","...G..G..","....G.G..","....GGG..","...KHHHK.","...KHHHK.","....KKK.."],"FISH":["...KKKKK..KK","..KBBBBBKKBK",".KBHBBBBBBBK",".KBKBBBBBBBK","..KBBBBBKKBK","...KKKKK..KK"],"TEDDY":[".KK.....KK.","KTTKKKKKTTK","KTTTTTTTTTK",".KTKTTTKTK.",".KTTWKWTTK.","..KTWWWTK..",".KKKTTTKKK.","KTTKWWWKTTK","KTTKWWWKTTK",".KKTWWWTKK.","KTTKKKKKTTK",".KK.....KK."],"ALERT":["KKKK","KYYK","KYYK","KYYK","KKKK","KYYK","KKKK"],"FLOWER":[".H.","HYH",".H."],"TUFT":["G...G",".G.G.",".GGG."]};
+const RELAY='wss://broker.hivemq.com:8884/mqtt';
+const $=id=>document.getElementById(id);
+
+// ---- Private link: #<watch id>.<key>. The part after # is never sent to a server.
+const [id,secret]=(location.hash.slice(1)||localStorage.catLink||'').split('.');
+const linkOk=/^[0-9a-f]{16}$/.test(id||'')&&/^[0-9a-f]{32}$/.test(secret||'');
+if(linkOk)localStorage.catLink=id+'.'+secret;
+const topic=k=>`catwatch/${id}/${k}`;
+const utf=new TextEncoder(),text=new TextDecoder();
+let key;
+async function seal(kind,value){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf.encode(kind)},key,utf.encode(JSON.stringify(value)));
+  const out=new Uint8Array(12+body.byteLength);
+  out.set(iv);out.set(new Uint8Array(body),12);
+  return out;
+}
+async function unseal(kind,data){
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(0,12),additionalData:utf.encode(kind)},key,data.slice(12));
+  return JSON.parse(text.decode(plain));
+}
+
+// ---- A very small MQTT client
+let socket,ready=false,pinger,buffer=new Uint8Array(0);
+const str=s=>{const b=utf.encode(s);return [b.length>>8,b.length&255,...b]};
+function packet(type,body){
+  const size=[];let n=body.length;
+  do{size.push(n%128|(n>127?128:0));n=Math.floor(n/128)}while(n);
+  socket.send(new Uint8Array([type,...size,...body]));
+}
+function connect(){
+  socket=new WebSocket(RELAY,'mqtt');
+  socket.binaryType='arraybuffer';
+  buffer=new Uint8Array(0);
+  const mine=socket;
+  socket.onopen=()=>packet(0x10,[...str('MQTT'),4,2,0,30,...str('page-'+Math.random().toString(36).slice(2,14))]);
+  socket.onmessage=e=>{
+    const joined=new Uint8Array(buffer.length+e.data.byteLength);
+    joined.set(buffer);joined.set(new Uint8Array(e.data),buffer.length);
+    buffer=joined;
+    for(;;){
+      let at=1,size=0,shift=1;
+      for(;;){
+        if(at>=buffer.length)return;
+        const b=buffer[at++];size+=(b&127)*shift;shift*=128;
+        if(b<128)break;
+      }
+      if(buffer.length<at+size)return;
+      receive(buffer[0],buffer.slice(at,at+size));
+      buffer=buffer.slice(at+size);
+    }
+  };
+  socket.onclose=()=>{
+    if(mine!==socket)return;
+    ready=false;clearInterval(pinger);show();
+    setTimeout(connect,2500);
+  };
+}
+function receive(head,body){
+  const type=head>>4;
+  if(type===2&&body[1]===0){
+    ready=true;
+    packet(0x82,[0,1,...['s','o','c','g','r'].flatMap(k=>[...str(topic(k)),0])]);
+    pinger=setInterval(()=>packet(0xC0,[]),20000);
+    hello();show();
+  }else if(type===3){
+    const n=body[0]<<8|body[1],kind=text.decode(body.slice(2,2+n)).slice(-1);
+    unseal(kind,body.slice(2+n+(head&6?2:0))).then(v=>arrived(kind,v)).catch(()=>{});
+  }
+}
+let order=Promise.resolve();  // keeps messages in the order they were made
+function send(kind,value,retain){
+  if(!ready)return Promise.resolve(false);
+  value.ts=stamp();
+  return order=order.then(async()=>{
+    const data=await seal(kind,value);
+    if(!ready)return false;
+    packet(0x30|(retain?1:0),[...str(topic(kind)),...data]);
+    return true;
+  });
+}
+let lastStamp=0;
+const stamp=()=>lastStamp=Math.max(Date.now(),lastStamp+1);
+function hello(){if(ready&&!document.hidden)send('a',{a:'hi'})}
+setInterval(hello,8000);
+document.addEventListener('visibilitychange',hello);
+
+// ---- What the watch says
+let watch=null,watchAt=0,online=null,wantedRev=0;
+function arrived(kind,v){
+  if(kind==='o')online=!!v.on;
+  if(kind==='c')fill(v);
+  if(kind==='g')merge(v.l||[]);
+  if(kind==='r'){receipts=v;tidy();showUpdate()}
+  if(kind==='s'){
+    online=true;watchAt=Date.now();
+    if(!watch)watch={...v,cats:v.c.map(c=>[...c])};
+    Object.assign(watch,v);
+    if(wantedRev&&v.rev>=wantedRev){wantedRev=0;$('saved').textContent='The watch has the new countdown.'}
+  }
+  show();
+}
+const live=()=>ready&&watch&&Date.now()-watchAt<6000;
+function show(){
+  const s=$('status');
+  if(!linkOk)s.textContent='This page needs your private link. Open the full link, including the part after #.';
+  else if(!ready)s.textContent='Connecting...';
+  else if(live())s.textContent=`The watch is online. Battery ${watch.bat}%${watch.usb?', charging':''}.`;
+  else s.textContent=online===false?'The watch is offline. Anything you leave will be waiting for it.':'Looking for the watch...';
+  $('scene').classList.toggle('away',!live());
+  showWhere();
+}
+setInterval(show,1000);
+
+// ---- The scene
+const scene=$('scene'),g=scene.getContext('2d');
+const CATS=[
+  {O:'#f8a040',D:'#d06820',W:'#ffecc8',eye:'#30202c'},
+  {O:'#4c445c',D:'#383046',W:'#645c76',eye:'#ffe048'},
+  {O:'#98a0b0',D:'#70788c',W:'#ffffff',eye:'#30202c'}];
+const INK={K:'#30202c',B:'#60a8f8',T:'#905838',P:'#ff90a8',R:'#e83050',H:'#ffffff',Y:'#ffe048',G:'#58a858'};
+function draw(name,x,y,{flip=false,coat=CATS[0]}={}){
+  ART[name].forEach((row,r)=>{
+    for(let c=0;c<row.length;c++){
+      const color=coat[row[c]]||INK[row[c]];
+      if(color){g.fillStyle=color;g.fillRect(x+(flip?row.length-1-c:c),y+r,1,1)}
+    }
+  });
+}
+const box=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
+const garden=document.createElement('canvas');garden.width=120;garden.height=140;
+function plantGarden(){
+  const p=garden.getContext('2d');
+  p.fillStyle='#7cc870';p.fillRect(0,0,120,140);
+  p.fillStyle='#98dc84';
+  for(let y=0;y<140;y++)for(let x=0;x<120;x++)if((x*7+y*13+(x*y)%11)%37===0)p.fillRect(x,y,1,1);
+  p.fillStyle='#f8dcb0';
+  for(let y=45;y<68;y++)for(let x=-4;x<4;x++)if((x*5+y*3)%7)p.fillRect(77+x+Math.trunc((y-46)/5),y,1,1);
+}
+function house(lit){
+  box(84,15,5,9,INK.K);box(85,16,3,8,'#a83c40');
+  box(63,27,28,17,INK.K);box(64,27,26,16,'#f8dcb0');
+  for(let r=0;r<15;r++){const h=3+r;box(77-h,14+r,h*2,1,INK.K);if(r&&r<14)box(78-h,14+r,h*2-2,1,r%3?'#d85850':'#a83c40')}
+  draw('HEART_S',75,20);
+  box(72,32,10,12,INK.K);box(73,33,8,11,'#905838');box(79,38,1,1,INK.Y);
+  for(const x of [66,84]){box(x,32,5,6,INK.K);box(x+1,33,3,4,lit?INK.Y:'#60a8f8')}
+}
+const CHASE=2,PLAY=3,PET=4,SLEEPING=5,INSIDE=6,BELLY=8,EATING=9,FLEE=10;
+function cat(c,i,now){
+  const [fx,fy,state,left]=c,coat=CATS[i],x=Math.round(fx),y=Math.round(fy);
+  g.fillStyle='#509450';g.fillRect(x-11,y,23,1);g.fillRect(x-9,y+1,19,1);
+  if(state===SLEEPING){draw('SLEEP',x-12,y-10,{coat});return}
+  if(state===1||state===CHASE||state===7||state===EATING||state===FLEE){
+    const f=state===EATING?1:Math.floor(now/(state===1||state===7?170:70)+i)%4,l=x-12,t=y-16,o={flip:!!left,coat};
+    draw(['LEGS_OUT','LEGS_MID','LEGS_IN','LEGS_MID'][f],l,t+13,o);draw('RUN_BODY',l,t,o);
+    for(const e of [16,20])box(l+(left?23-e:e),t+5,1,2,coat.eye);
+    return;
+  }
+  const l=x-11,t=y-20,happy=state===PET||state===PLAY;
+  if(state!==BELLY)draw(Math.floor(now/450+i)%2?'TAIL_A':'TAIL_B',l+19,y-8,{coat});
+  const body=state===BELLY?'BELLY':'SIT';draw(body,l,t,{coat});draw(body,l+11,t,{flip:true,coat});
+  for(const s of [0,1]){
+    const eye=(c,r,w,h,color)=>box(l+(s?22-c-w:c),t+r,w,h,color);
+    if(happy){eye(4,7,1,1,coat.eye);eye(5,6,1,1,coat.eye);eye(6,7,1,1,coat.eye);eye(3,9,2,1,INK.P)}
+    else if((now+i*1237)%3700<140)eye(4,7,3,1,coat.eye);
+    else{eye(4,5,2,3,coat.eye);if(i===1)eye(5,6,1,1,INK.K);box(l+(s?16:4),t+5,1,1,INK.H)}
+  }
+}
+const KINDS=['Letter','Flowers','Fish','Yarn ball','Teddy','Hearts'];
+const PICTURES=['MAILBOX_FULL','BOUQUET','FISH','YARN','TEDDY','HEART'];
+let hearts=[],spot=null,then=0;
+function thing(name,x,y){const a=ART[name];draw(name,Math.round(x-a[0].length/2),Math.round(y-a.length+1))}
+function frame(now){
+  const dt=Math.min(.1,(now-then)/1000);then=now;
+  g.drawImage(garden,0,0);
+  const cats=watch?watch.cats:[[60,92,0,0],[28,116,0,0],[94,114,0,0]];
+  if(watch)watch.c.forEach((goal,i)=>{  // glide between updates
+    const c=cats[i],k=Math.min(1,dt*9);
+    if(c[2]===INSIDE||goal[2]===INSIDE){c[0]=goal[0];c[1]=goal[1]}
+    c[0]+=(goal[0]-c[0])*k;c[1]+=(goal[1]-c[1])*k;c[2]=goal[2];c[3]=goal[3];
+    if((c[2]===PET||c[2]===BELLY)&&Math.random()<dt*3)hearts.push({x:c[0]-3+Math.random()*12-6,y:c[1]-24,t:now});
+  });
+  house(cats.some(c=>c[2]===INSIDE));
+  draw(watch&&watch.f?'BOWL_FULL':'BOWL',12,46);
+  const mail=watch&&watch.m||outbox.some(o=>o.k===0);
+  draw(mail?'MAILBOX_FULL':'MAILBOX',42,35);
+  const things=cats.map((c,i)=>({y:c[1],go:()=>c[2]===INSIDE||cat(c,i,now)}));
+  for(const [x,y,k] of watch?watch.g||[]:[])things.push({y,go:()=>thing(k?PICTURES[k]:'PRESENT',x,y)});
+  for(const o of outbox)if(o.k)things.push({y:o.y,go:()=>{g.globalAlpha=.6;thing('PRESENT',o.x,o.y);g.globalAlpha=1}});
+  const ball=watch&&watch.b||[104,72];
+  things.push({y:ball[1]+3,go:()=>draw('YARN',ball[0]-3,ball[1]-3)});
+  things.sort((a,b)=>a.y-b.y).forEach(t=>t.go());
+  hearts=hearts.filter(h=>now-h.t<1500);
+  for(const h of hearts)draw('HEART',Math.round(h.x+Math.sin((now-h.t)/250)*2),Math.round(h.y-(now-h.t)/60));
+  if(spot&&kind()){  // where the gift will go
+    const b=Math.floor(now/350)%2;
+    thing(PICTURES[kind()],spot.x,spot.y-b);
+    g.fillStyle=INK.H;
+    for(const [x,y] of [[-9,-13],[9,-13],[-9,3],[9,3]])g.fillRect(Math.round(spot.x+x),Math.round(spot.y+y),2,2);
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---- Leaving gifts and letters
+// Everything the watch hasn't received yet stays in the outbox, and the relay
+// holds a sealed copy of it until the watch is online.
+const stored=(name,fallback)=>{try{return JSON.parse(localStorage[name])||fallback}catch{return fallback}};
+let outbox=[],receipts={got:0,open:[],heart:[]},past=stored('catPast',[]);
+const kind=()=>+document.querySelector('#kinds :checked').value;
+KINDS.forEach((name,k)=>{
+  const art=ART[PICTURES[k]],c=document.createElement('canvas'),p=c.getContext('2d');
+  c.width=14;c.height=13;
+  art.forEach((row,r)=>[...row].forEach((ch,x)=>{
+    const color=CATS[0][ch]||INK[ch];
+    if(color){p.fillStyle=color;p.fillRect(x+Math.floor((14-row.length)/2),r+Math.floor((13-art.length)/2),1,1)}
+  }));
+  const label=document.createElement('label'),input=document.createElement('input');
+  input.type='radio';input.name='kind';input.value=k;input.checked=!k;c.setAttribute('aria-hidden','true');
+  label.append(input,c,name);$('kinds').append(label);
+});
+function showWhere(){
+  $('where').textContent=kind()?'Tap the grass to choose where it goes.':live()?'This is the garden on the watch right now.':'You\u2019ll see the real garden when the watch is online.';
+}
+function chooseKind(){
+  const k=kind(),letter=!k;
+  $('noteLabel').textContent=letter?'Your letter':'A note to go with it (optional)';
+  $('note').maxLength=letter?120:48;
+  if(!letter&&$('note').value.length>48)$('note').value=$('note').value.slice(0,48);
+  $('send').textContent=letter?'Put it in the mailbox':'Leave it in the garden';
+  showWhere();
+  if(!letter&&!spot)spot={x:30+Math.random()*60,y:80+Math.random()*40};
+}
+$('kinds').onchange=chooseKind;
+scene.onclick=e=>{
+  if(!kind())return;
+  const r=scene.getBoundingClientRect();
+  spot={x:Math.max(12,Math.min(108,(e.clientX-r.left)*120/r.width)),y:Math.max(62,Math.min(130,(e.clientY-r.top)*140/r.height+5))};
+};
+// The watch can only draw plain letters.
+const plain=s=>s.replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/[\u2013\u2014]/g,'-').replace(/\u2026/g,'...')
+  .replace(/[\u2764\u2665\u{1F493}-\u{1F49F}]\ufe0f?/gu,'<3').normalize('NFD').replace(/\s/g,' ').replace(/[^ -~]/g,'').replace(/ +/g,' ').trim();
+function merge(list){
+  for(const o of list)if(o.i>receipts.got&&!outbox.some(p=>p.i===o.i))outbox.push(o);
+  outbox.sort((a,b)=>a.i-b.i);
+  showPast();
+}
+function tidy(){
+  const before=outbox.length;
+  outbox=outbox.filter(o=>o.i>receipts.got);
+  if(outbox.length!==before)send('g',{l:outbox},true);
+  showPast();
+}
+$('leave').onsubmit=async e=>{
+  e.preventDefault();
+  const k=kind(),n=plain($('note').value).slice(0,k?48:120);
+  if(!k&&!n){$('sent').textContent='Write something first. Emoji other than hearts can\u2019t be shown on the watch.';return}
+  if(outbox.length>=8){$('sent').textContent='Eight things are already on their way. Wait until the watch has picked some up.';return}
+  const item={i:stamp(),k,x:Math.round(spot?spot.x:60),y:Math.round(spot?spot.y:90),n};
+  if(!await send('g',{l:[...outbox,item]},true)){$('sent').textContent='Not sent: still connecting. Try again in a moment.';return}
+  merge([item]);
+  past=[{i:item.i,k,n},...past].slice(0,15);localStorage.catPast=JSON.stringify(past);
+  $('note').value='';spot=null;chooseKind();showPast();
+  $('sent').textContent=live()?'Left for the watch.':'Left. It will arrive when the watch is next online.';
+};
+function showPast(){
+  $('historyTitle').hidden=!past.length;
+  $('history').replaceChildren(...past.map(p=>{
+    const li=document.createElement('li'),small=document.createElement('small');
+    const state=receipts.heart.includes(p.i)?'Opened, and sent you a heart \u2665':receipts.open.includes(p.i)?'Opened':p.i<=receipts.got?'Waiting to be found':'On its way';
+    li.textContent=KINDS[p.k]+(p.n?': '+p.n:'');
+    small.textContent=new Date(p.i).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})+' \u00b7 '+state;
+    li.append(small);return li;
+  }));
+}
+
+// ---- Updates: update.json and firmware.bin sit beside this page
+let release=null,asked=0;
+fetch('update.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(r=>{release=r;showUpdate()}).catch(()=>{});
+function showUpdate(){
+  const have=receipts.v,want=release&&release.v;
+  $('update').hidden=!have||!want||(have===want&&!asked);
+  if($('update').hidden)return;
+  const trouble=receipts.u&&!['installed'].includes(receipts.u)?` The last try didn\u2019t work (${receipts.u}).`:'';
+  $('updateGo').hidden=have===want||asked&&!trouble;
+  $('updateText').textContent=have===want?`The watch is up to date (version ${have}).`
+    :asked&&!trouble?'Update sent. The watch installs it when it is online, charged and not being touched. That takes a minute or two.'
+    :`Version ${want} is ready. The watch has version ${have}.${trouble}`;
+}
+$('updateGo').onclick=async()=>{
+  const url=new URL('firmware.bin',location.href);url.hash='';url.search='?v='+release.v;
+  if(await send('u',{a:'update',v:release.v,url:url.href,size:release.size,sha:release.sha256},true)){asked=Date.now();receipts.u='';showUpdate()}
+};
+// ---- Countdown
+// Describes a time zone by the rule the watch understands, such as
+// STD5DST4,M3.2.0/2,M11.1.0/2 for New York.
+function zoneRule(zone){
+  const year=new Date().getFullYear();
+  const f=new Intl.DateTimeFormat('en-US',{timeZone:zone,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'});
+  const off=t=>{const p={};for(const {type,value} of f.formatToParts(t))p[type]=+value;return (Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute)-t)/6e4};
+  const clock=m=>{const a=Math.abs(m);return (m>0?'-':'')+Math.floor(a/60)+(a%60?':'+String(a%60).padStart(2,'0'):'')};
+  const a=off(Date.UTC(year,0,1)),b=off(Date.UTC(year,6,1)),std=Math.min(a,b),dst=Math.max(a,b);
+  if(a===b)return 'STD'+clock(a);
+  const rules={};let prev=a;
+  for(let t=Date.UTC(year,0,2),end=Date.UTC(year+1,0,1);t<end;t+=864e5){
+    const now=off(t);
+    if(now===prev)continue;
+    let h=t-864e5;while(off(h)===prev)h+=36e5;
+    const w=new Date(h+prev*6e4),day=w.getUTCDate(),last=new Date(Date.UTC(year,w.getUTCMonth()+1,0)).getUTCDate();
+    rules[now>prev?'on':'off']='M'+(w.getUTCMonth()+1)+'.'+(day+7>last?5:Math.ceil(day/7))+'.'+w.getUTCDay()+'/'+w.getUTCHours();
+    prev=now;
+  }
+  return rules.on&&rules.off?'STD'+clock(std)+'DST'+clock(dst)+','+rules.on+','+rules.off:'STD'+clock(off(Date.now()));
+}
+const keep=new Option("Don't change",'');
+$('zone').append(keep,...(Intl.supportedValuesOf?Intl.supportedValuesOf('timeZone'):[Intl.DateTimeFormat().resolvedOptions().timeZone]).map(z=>new Option(z.replaceAll('_',' '),z)));
+function fill(v){
+  if(document.activeElement&&$('settings').contains(document.activeElement))return;
+  $('date').value=v.date||'';$('title').value=v.title||'';$('zone').value=v.zone||'';
+}
+$('settings').onsubmit=async e=>{
+  e.preventDefault();
+  const zone=$('zone').value;
+  const v={date:$('date').value.slice(0,16),title:$('title').value.trim()||'until we meet',zone,tz:zone?zoneRule(zone):''};
+  const sent=await send('c',v,true);
+  if(sent)wantedRev=v.ts;
+  $('saved').textContent=!sent?'Not sent: still connecting. Try again in a moment.':live()?'Sending...':'Saved. The watch will pick it up when it is next online.';
+};
+
+plantGarden();
+chooseKind();showPast();
+requestAnimationFrame(frame);
+show();
+if(linkOk)crypto.subtle.importKey('raw',Uint8Array.from(secret.match(/../g),h=>parseInt(h,16)),'AES-GCM',false,['encrypt','decrypt']).then(k=>{key=k;connect()});
+</script>
+</body>
+</html>
