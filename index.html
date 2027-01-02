@@ -40,7 +40,17 @@ legend{font-weight:600;margin:.9rem 0 .4rem;padding:0}
 #history{list-style:none;margin:0;padding:0}
 #history li{padding:.6rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 #history small{display:block;color:var(--soft)}
-#update{margin-top:2rem;padding:1rem;border:1px solid var(--line);border-radius:.7rem;background:var(--card)}
+.pick{display:block;margin:0;padding:.75rem;border-radius:.7rem;border:1px solid var(--line);background:var(--card);text-align:center;cursor:pointer}
+.pick:has(:focus-visible){outline:3px solid var(--red);outline-offset:2px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px;padding:0}
+#chosen,#photos{list-style:none;margin:.8rem 0;padding:0;display:grid;gap:.6rem}
+#chosen{grid-template-columns:repeat(2,1fr)}
+#photos{grid-template-columns:repeat(3,1fr)}
+#chosen canvas{image-rendering:auto;border-radius:1rem;cursor:move}
+#photos img,#photos .blank{display:block;width:100%;aspect-ratio:6/7;object-fit:cover;border-radius:.7rem;background:var(--line)}
+#photos small{display:block;color:var(--soft);margin:.25rem 0}
+#chosen button,#photos button{background:none;border:1px solid var(--line);color:inherit;font-weight:500;padding:.4rem;margin-top:.3rem}
+#update{margin-top:1.2rem;padding:1rem;border:1px solid var(--line);border-radius:.7rem;background:var(--card)}
 #update p{margin:0 0 .7rem}
 [hidden]{display:none!important}
 </style>
@@ -51,6 +61,7 @@ legend{font-weight:600;margin:.9rem 0 .4rem;padding:0}
 <p id="status" role="status">Connecting...</p>
 <canvas id="scene" width="120" height="140" aria-label="The garden on the watch, with three cats, a little house and a mailbox"></canvas>
 <p class="hint" id="where">This is the garden on the watch right now.</p>
+<div id="update" hidden><p id="updateText" role="status"></p><button id="updateGo">Update the watch</button></div>
 
 <h2>Leave something</h2>
 <form id="leave">
@@ -62,6 +73,16 @@ legend{font-weight:600;margin:.9rem 0 .4rem;padding:0}
 </form>
 <h2 id="historyTitle" hidden>What you left</h2>
 <ul id="history"></ul>
+<h2>Gallery</h2>
+<p class="hint" id="galleryText">Photos play as a slideshow in the Gallery on the watch.</p>
+<label class="pick">Choose photos<input id="pick" type="file" accept="image/*" multiple></label>
+<div id="ready" hidden>
+<ul id="chosen"></ul>
+<p class="hint">This is how they will look. Drag a photo to move it.</p>
+<button id="sendPhotos">Send to the watch</button>
+</div>
+<p class="hint" id="photosSent" role="status"></p>
+<ul id="photos"></ul>
 <h2>Countdown</h2>
 <form id="settings">
 <label for="date">Date and time, in the watch's time zone</label>
@@ -73,7 +94,6 @@ legend{font-weight:600;margin:.9rem 0 .4rem;padding:0}
 <button id="save">Save to the watch</button>
 <p class="hint" id="saved" role="status"></p>
 </form>
-<div id="update" hidden><p id="updateText" role="status"></p><button id="updateGo">Update the watch</button></div>
 </main>
 <script>
 'use strict';
@@ -89,15 +109,16 @@ const topic=k=>`catwatch/${id}/${k}`;
 const utf=new TextEncoder(),text=new TextDecoder();
 let key;
 async function seal(kind,value){
+  const bytes=value instanceof Uint8Array?value:utf.encode(JSON.stringify(value));
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf.encode(kind)},key,utf.encode(JSON.stringify(value)));
+  const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf.encode(kind)},key,bytes);
   const out=new Uint8Array(12+body.byteLength);
   out.set(iv);out.set(new Uint8Array(body),12);
   return out;
 }
 async function unseal(kind,data){
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(0,12),additionalData:utf.encode(kind)},key,data.slice(12));
-  return JSON.parse(text.decode(plain));
+  return kind==='p'?new Uint8Array(plain):JSON.parse(text.decode(plain));
 }
 
 // ---- A very small MQTT client
@@ -140,11 +161,12 @@ function receive(head,body){
   const type=head>>4;
   if(type===2&&body[1]===0){
     ready=true;
-    packet(0x82,[0,1,...['s','o','c','g','r'].flatMap(k=>[...str(topic(k)),0])]);
+    packet(0x82,[0,1,...['s','o','c','g','r','q','k','p/+'].flatMap(k=>[...str(topic(k)),0])]);
     pinger=setInterval(()=>packet(0xC0,[]),20000);
     hello();show();
   }else if(type===3){
-    const n=body[0]<<8|body[1],kind=text.decode(body.slice(2,2+n)).slice(-1);
+    const n=body[0]<<8|body[1],[,,kind,photo]=text.decode(body.slice(2,2+n)).split('/');
+    if(kind==='p'){onPhoto(+photo,body.slice(2+n+(head&6?2:0)));return}
     unseal(kind,body.slice(2+n+(head&6?2:0))).then(v=>arrived(kind,v)).catch(()=>{});
   }
 }
@@ -156,6 +178,14 @@ function send(kind,value,retain){
     const data=await seal(kind,value);
     if(!ready)return false;
     packet(0x30|(retain?1:0),[...str(topic(kind)),...data]);
+    return true;
+  });
+}
+function sendPhoto(id,bytes){  // no bytes: take it off the relay
+  return order=order.then(async()=>{
+    const data=bytes?await seal('p',bytes):[];
+    if(!ready)return false;
+    packet(0x31,[...str(topic('p/'+id)),...data]);
     return true;
   });
 }
@@ -171,7 +201,9 @@ function arrived(kind,v){
   if(kind==='o')online=!!v.on;
   if(kind==='c')fill(v);
   if(kind==='g')merge(v.l||[]);
-  if(kind==='r'){receipts=v;tidy();showUpdate()}
+  if(kind==='r'){receipts=v;tidy();showUpdate();showPhotos()}
+  if(kind==='q'){have=v;showPhotos()}
+  if(kind==='k'){dropped=[...new Set([...dropped,...v.l])].slice(-40);showPhotos()}
   if(kind==='s'){
     online=true;watchAt=Date.now();
     if(!watch)watch={...v,cats:v.c.map(c=>[...c])};
@@ -353,6 +385,112 @@ function showPast(){
   }));
 }
 
+// ---- Photos
+// Each one is cropped and shrunk to the watch's screen here, sealed, and held by
+// the relay until the watch has stored it.
+const PW=240,PH=280,MAX_BYTES=34000;
+let have=null,dropped=[],chosen=[],sending=false;
+const pending=new Map(),echoes=new Map(),thumbs=stored('catThumbs',{});
+const keepThumbs=()=>{try{localStorage.catThumbs=JSON.stringify(thumbs)}catch{}};
+async function onPhoto(id,data){
+  if(!data.length){if(pending.delete(id))showPhotos();return}
+  let plain;try{plain=await unseal('p',data)}catch{return}
+  if(!pending.has(id))pending.set(id,URL.createObjectURL(new Blob([plain.slice(8)],{type:'image/jpeg'})));
+  if(echoes.has(id)){echoes.get(id)(true);echoes.delete(id)}
+  showPhotos();
+}
+function load(file){
+  return new Promise((ok,no)=>{
+    const img=new Image(),url=URL.createObjectURL(file);
+    img.onload=()=>{
+      const k=Math.max(PW/img.naturalWidth,PH/img.naturalHeight),c=document.createElement('canvas');
+      c.width=Math.max(PW,Math.round(img.naturalWidth*k));c.height=Math.max(PH,Math.round(img.naturalHeight*k));
+      const p=c.getContext('2d');p.fillStyle='#fff';p.fillRect(0,0,c.width,c.height);
+      p.imageSmoothingQuality='high';p.drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(url);ok(c);
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);no()};
+    img.src=url;
+  });
+}
+function addChosen(full){
+  const li=document.createElement('li'),c=document.createElement('canvas'),b=document.createElement('button'),p=c.getContext('2d');
+  c.width=PW;c.height=PH;c.tabIndex=0;c.setAttribute('role','img');c.setAttribute('aria-label','Photo as it will look on the watch. Arrow keys move it.');
+  const item={c,x:(full.width-PW)/2,y:(full.height-PH)/3};
+  const move=(dx,dy)=>{
+    item.x=Math.max(0,Math.min(full.width-PW,item.x+dx));item.y=Math.max(0,Math.min(full.height-PH,item.y+dy));
+    p.drawImage(full,-Math.round(item.x),-Math.round(item.y));
+  };
+  c.style.touchAction=full.height>PH?'none':'pan-y';
+  let last=null;
+  c.onpointerdown=e=>{last=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId)};
+  c.onpointermove=e=>{
+    if(!last||sending)return;
+    const k=PW/c.getBoundingClientRect().width;
+    move((last[0]-e.clientX)*k,(last[1]-e.clientY)*k);last=[e.clientX,e.clientY];
+  };
+  c.onpointerup=c.onpointercancel=()=>last=null;
+  c.onkeydown=e=>{const d={ArrowLeft:[-8,0],ArrowRight:[8,0],ArrowUp:[0,-8],ArrowDown:[0,8]}[e.key];if(d&&!sending){e.preventDefault();move(...d)}};
+  b.type='button';b.textContent='Leave out';
+  b.onclick=()=>{if(!sending)unchoose(item)};
+  item.li=li;li.append(c,b);$('chosen').append(li);chosen.push(item);move(0,0);
+}
+function unchoose(item){item.li.remove();chosen=chosen.filter(o=>o!==item);$('ready').hidden=!chosen.length}
+$('pick').onchange=async e=>{
+  const files=[...e.target.files],room=(have?have.max:40)-photoIds().length-chosen.length;
+  e.target.value='';let bad=0;
+  for(const f of files.slice(0,Math.max(0,room)))try{addChosen(await load(f))}catch{bad++}
+  $('ready').hidden=!chosen.length;
+  $('photosSent').textContent=files.length>room?`The watch holds ${have?have.max:40} photos. Remove some to make room for the rest.`:bad?`${bad===1?'One photo':bad+' photos'} could not be opened.`:'';
+};
+const jpeg=(c,q)=>new Promise(r=>c.toBlob(r,'image/jpeg',q));
+$('sendPhotos').onclick=async()=>{
+  if(sending)return;
+  if(!ready){$('photosSent').textContent='Not sent: still connecting. Try again in a moment.';return}
+  sending=true;$('sendPhotos').disabled=true;
+  const total=chosen.length;let sent=0;
+  for(const item of [...chosen]){
+    $('photosSent').textContent=`Sending ${sent+1} of ${total}...`;
+    let q=.9,blob=await jpeg(item.c,q);
+    while(blob.size>MAX_BYTES&&q>.2)blob=await jpeg(item.c,q-=.1);
+    const id=stamp(),bytes=new Uint8Array(8+blob.size);
+    new DataView(bytes.buffer).setFloat64(0,id,true);bytes.set(new Uint8Array(await blob.arrayBuffer()),8);
+    const small=document.createElement('canvas');small.width=96;small.height=112;
+    const sp=small.getContext('2d');sp.imageSmoothingQuality='high';sp.drawImage(item.c,0,0,96,112);
+    thumbs[id]=small.toDataURL('image/jpeg',.7);
+    // The relay passes our own photo back to us, which proves it arrived there.
+    const echo=new Promise(r=>{echoes.set(id,r);setTimeout(r,25000,false)});
+    if(!await sendPhoto(id,bytes)||!await echo){echoes.delete(id);delete thumbs[id];break}
+    keepThumbs();unchoose(item);sent++;
+  }
+  sending=false;$('sendPhotos').disabled=false;
+  const waits=!receipts.v||receipts.v<4?' The watch gets them after its next update.':live()?'':' The watch gets them when it is next online.';
+  $('photosSent').textContent=sent<total?'The connection dropped, so the photos above were not sent. Try again in a moment.':`${sent===1?'Photo':sent+' photos'} sent.${waits}`;
+};
+const photoIds=()=>[...new Set([...(have?have.have:[]),...pending.keys()])].sort((a,b)=>b-a);
+async function removePhoto(id){
+  if(!confirm('Take this photo off the watch?'))return;
+  if(pending.has(id))await sendPhoto(id);
+  const list=[...dropped.filter(d=>d!==id),id].slice(-40);
+  if(await send('k',{l:list},true)){dropped=list;showPhotos()}
+  else $('photosSent').textContent='Not removed: still connecting. Try again in a moment.';
+}
+function showPhotos(){
+  const ids=photoIds(),on=new Set(have?have.have:[]);
+  if(have){for(const id in thumbs)if(!ids.includes(+id)&&!echoes.has(+id)&&Date.now()-id>6e4)delete thumbs[id];keepThumbs()}
+  $('galleryText').textContent=receipts.v&&receipts.v<4?'Photos play as a slideshow on the watch. It needs the update first, but you can already send some.'
+    :`Photos play as a slideshow in the Gallery on the watch.${on.size?` It has ${on.size} of up to ${have.max}.`:''}`;
+  $('photos').replaceChildren(...ids.map(id=>{
+    const li=document.createElement('li'),small=document.createElement('small'),b=document.createElement('button'),src=thumbs[id]||pending.get(id);
+    const pic=document.createElement(src?'img':'div');
+    if(src){pic.src=src;pic.alt='Photo sent '+new Date(id).toLocaleDateString()}else pic.className='blank';
+    small.textContent=on.has(id)?dropped.includes(id)?'Being removed':src?'On the watch':'On the watch, sent from another device':'On its way';
+    b.type='button';b.textContent='Remove';b.onclick=()=>removePhoto(id);
+    li.append(pic,small);if(!dropped.includes(id))li.append(b);
+    return li;
+  }));
+}
+
 // ---- Updates: update.json and firmware.bin sit beside this page
 let release=null,asked=0;
 fetch('update.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(r=>{release=r;showUpdate()}).catch(()=>{});
@@ -407,7 +545,7 @@ $('settings').onsubmit=async e=>{
 };
 
 plantGarden();
-chooseKind();showPast();
+chooseKind();showPast();showPhotos();
 requestAnimationFrame(frame);
 show();
 if(linkOk)crypto.subtle.importKey('raw',Uint8Array.from(secret.match(/../g),h=>parseInt(h,16)),'AES-GCM',false,['encrypt','decrypt']).then(k=>{key=k;connect()});
