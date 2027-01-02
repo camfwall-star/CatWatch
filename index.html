@@ -484,7 +484,7 @@ function showPhotos(){
     const li=document.createElement('li'),small=document.createElement('small'),b=document.createElement('button'),src=thumbs[id]||pending.get(id);
     const pic=document.createElement(src?'img':'div');
     if(src){pic.src=src;pic.alt='Photo sent '+new Date(id).toLocaleDateString()}else pic.className='blank';
-    small.textContent=on.has(id)?dropped.includes(id)?'Being removed':src?'On the watch':'On the watch, sent from another device':'On its way';
+    small.textContent=on.has(id)?dropped.includes(id)?'Being removed':src?'On the watch':'On the watch, added from another phone':'On its way';
     b.type='button';b.textContent='Remove';b.onclick=()=>removePhoto(id);
     li.append(pic,small);if(!dropped.includes(id))li.append(b);
     return li;
@@ -496,7 +496,7 @@ let release=null,asked=0;
 fetch('update.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(r=>{release=r;showUpdate()}).catch(()=>{});
 function showUpdate(){
   const have=receipts.v,want=release&&release.v;
-  $('update').hidden=!have||!want||(have===want&&!asked);
+  $('update').hidden=!have||!want||have>want||(have===want&&!asked);
   if($('update').hidden)return;
   const trouble=receipts.u&&!['installed'].includes(receipts.u)?` The last try didn\u2019t work (${receipts.u}).`:'';
   $('updateGo').hidden=have===want||asked&&!trouble;
